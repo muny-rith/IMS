@@ -31,6 +31,7 @@ import CloudSyncOutlinedIcon from '@mui/icons-material/CloudSyncOutlined';
 import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
 import DataTable from '../../../components/ui/DataTable/DataTable';
 import PrintModal from '../../../components/ui/PrintModal/PrintModal';
+import ShelfPriceTagModal from '../components/ShelfPriceTagModal';
 import Input from '../../../components/ui/Input/Input';
 import Skeleton from '../../../components/ui/Skeleton/Skeleton';
 import { ActionGroup } from '../../../components/ui/ActionButtons';
@@ -394,9 +395,10 @@ const ProductPage = () => {
   };
 
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [shelfTagScope, setShelfTagScope] = useState(null);
   const [variantRows, setVariantRows] = useState([]);
 
-  // Pre-load variant rows on mount so print preview is instantly ready
+  // Load variant rows on mount and refresh whenever a print modal opens
   useEffect(() => {
     let active = true;
     const loadVariants = async () => {
@@ -413,20 +415,18 @@ const ProductPage = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [showPrintModal, shelfTagScope]);
 
-  // Keep only variants belonging to currently filtered products
-  const filteredProductIds = useMemo(
-    () => new Set(filteredRows.map((r) => Number(r.id))),
-    [filteredRows]
-  );
+  const productImageById = useMemo(() => {
+    const map = new Map();
+    rows.forEach((r) => {
+      map.set(Number(r.id), r.image || r.imageUrl || '');
+    });
+    return map;
+  }, [rows]);
 
-  const printableVariantRows = useMemo(() => {
-    if (variantRows && variantRows.length > 0) {
-      return variantRows.filter((v) => filteredProductIds.has(Number(v.product_id)));
-    }
-    // Fallback if variants haven't loaded yet
-    return filteredRows.map((r) => ({
+  const toFallbackVariant = useCallback(
+    (r) => ({
       product_id: r.id,
       product_name: r.name,
       category_name: r.category,
@@ -435,10 +435,46 @@ const ProductPage = () => {
       sku: r.sku,
       unit_price: r.price,
       other: '-',
+      image_url: r.image || r.imageUrl || '',
       on_hand_qty: r.qty,
       attribute_values: [],
+    }),
+    []
+  );
+
+  // Keep only variants belonging to currently filtered products
+  const filteredProductIds = useMemo(
+    () => new Set(filteredRows.map((r) => Number(r.id))),
+    [filteredRows]
+  );
+
+  const enrichedVariantRows = useMemo(() => {
+    if (!variantRows || variantRows.length === 0) return [];
+    return variantRows.map((v) => ({
+      ...v,
+      image_url: v.image_url || productImageById.get(Number(v.product_id)) || '',
     }));
-  }, [variantRows, filteredProductIds, filteredRows]);
+  }, [variantRows, productImageById]);
+
+  const printableVariantRows = useMemo(() => {
+    if (enrichedVariantRows.length > 0) {
+      return enrichedVariantRows.filter((v) => filteredProductIds.has(Number(v.product_id)));
+    }
+    return filteredRows.map(toFallbackVariant);
+  }, [enrichedVariantRows, filteredProductIds, filteredRows, toFallbackVariant]);
+
+  const shelfTagItems = useMemo(() => {
+    if (shelfTagScope === 'selected') {
+      const selectedIdSet = new Set(selectedRowIds.map((id) => Number(id)));
+      if (enrichedVariantRows.length > 0) {
+        return enrichedVariantRows.filter((v) => selectedIdSet.has(Number(v.product_id)));
+      }
+      return rows
+        .filter((r) => selectedIdSet.has(Number(r.id)))
+        .map(toFallbackVariant);
+    }
+    return printableVariantRows;
+  }, [shelfTagScope, selectedRowIds, enrichedVariantRows, rows, printableVariantRows, toFallbackVariant]);
 
   // 5 Core Google Sheet columns: [ # No. | Product Name | Attributes | Other (Detail) | Price ($) ]
   // are permanent direct columns in the table.
@@ -795,6 +831,15 @@ const ProductPage = () => {
           </Button>
           <Button
             variant="outline"
+            icon={<LocalOfferOutlinedIcon sx={{ fontSize: 18, color: '#dc2626' }} />}
+            responsiveCollapse
+            onClick={() => setShelfTagScope('filtered')}
+            title="Print 3.1 cm shelf price tags (Photo + USD + KHR)"
+          >
+            Price Tags
+          </Button>
+          <Button
+            variant="outline"
             icon={<PrintOutlinedIcon sx={{ fontSize: 18 }} />}
             responsiveCollapse
             onClick={() => setShowPrintModal(true)}
@@ -989,6 +1034,7 @@ const ProductPage = () => {
         selectedCount={selectedRowIds.length}
         onClearSelection={() => setSelectedRowIds([])}
         onExport={handleBulkExport}
+        onPrintTags={() => setShelfTagScope('selected')}
         onBulkDelete={() => setConfirmBulkDelete(true)}
         isAdmin={canDelete}
         submitting={submitting}
@@ -1231,6 +1277,18 @@ const ProductPage = () => {
             </div>
           </div>
         )}
+      />
+
+      {/* 3.1cm Shelf Price Tag Modal (Filtered catalog or Selected rows) */}
+      <ShelfPriceTagModal
+        isOpen={Boolean(shelfTagScope)}
+        onClose={() => setShelfTagScope(null)}
+        items={shelfTagItems}
+        subtitle={
+          shelfTagScope === 'selected'
+            ? `Selected Products (${selectedRowIds.length})`
+            : 'Filtered Catalog Shelf Labels'
+        }
       />
     </div>
   );

@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
 import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -23,6 +24,7 @@ import Input from '../../../components/ui/Input/Input';
 import { useProducts } from '../hooks/useProducts';
 import { useAuth } from '../../auth/hooks/useAuth';
 import ProductDetailSkeleton from '../components/ProductDetailSkeleton';
+import ShelfPriceTagModal from '../components/ShelfPriceTagModal';
 import './product.css';
 import '../../../components/ui/Form.css';
 import './ProductDetailPage.css';
@@ -75,6 +77,7 @@ const ProductDetailPage = () => {
   const [copiedSku, setCopiedSku] = useState('');
   const [variantSearch, setVariantSearch] = useState('');
   const [slideDirection, setSlideDirection] = useState('next');
+  const [showShelfTags, setShowShelfTags] = useState(false);
 
   useEffect(() => {
     if (!availableTabs.some((t) => t.id === activeTab)) {
@@ -452,6 +455,35 @@ const ProductDetailPage = () => {
     });
   };
 
+  const shelfTagItems = useMemo(() => {
+    if (!product) return [];
+    const fallbackImg = product.imageUrl || product.image || '';
+    const pName = product.name || product.product_name || 'Unnamed Product';
+
+    if (variants.length > 0) {
+      return variants.map((v, idx) => ({
+        ...v,
+        product_id: product.id,
+        product_name: pName,
+        sku: v.sku || `SKU-${product.id}-${idx + 1}`,
+        image_url: v.imageUrl || v.imagePreview || fallbackImg,
+      }));
+    }
+
+    return [
+      {
+        product_id: product.id,
+        variant_id: product.id,
+        product_name: pName,
+        sku: product.sku || product.product_code || '',
+        unit_price: product.unit_price ?? product.price ?? 0,
+        other: '',
+        image_url: fallbackImg,
+        attribute_values: [],
+      },
+    ];
+  }, [product, variants]);
+
   const handlePrint = () => {
     window.print();
   };
@@ -518,6 +550,15 @@ const ProductDetailPage = () => {
         </div>
 
         <div className="product-header__actions">
+          <Button
+            variant="outline"
+            icon={<LocalOfferOutlinedIcon sx={{ fontSize: 18, color: '#dc2626' }} />}
+            onClick={() => setShowShelfTags(true)}
+            title="Print 3.1 cm shelf price tags (Photo + USD + KHR)"
+            responsiveCollapse
+          >
+            Price Tags
+          </Button>
           <Button
             variant="outline"
             icon={<PrintOutlinedIcon sx={{ fontSize: 18 }} />}
@@ -1108,6 +1149,14 @@ const ProductDetailPage = () => {
           </div>
         )}
       </main>
+
+      <ShelfPriceTagModal
+        isOpen={showShelfTags}
+        onClose={() => setShowShelfTags(false)}
+        items={shelfTagItems}
+        subtitle={productName}
+        fileNamePrefix={`Shelf_Tags_${productName}`}
+      />
     </div>
   );
 };

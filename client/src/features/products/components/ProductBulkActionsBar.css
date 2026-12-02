@@ -139,6 +139,20 @@
   color: #0f172a;
 }
 
+/* Price Tags button */
+.product-bulk-bar__btn--tags {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.product-bulk-bar__btn--tags:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #f87171;
+  color: #991b1b;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.14);
+}
+
 /* Delete button (Soft Rose Red Tint with Crimson Text) */
 .product-bulk-bar__btn--delete {
   background: #fef2f2;

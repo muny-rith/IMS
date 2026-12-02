@@ -761,6 +761,7 @@ export const findAllVariantsForExport = async (categoryFilter = null) => {
       pv.sku,
       pv.unit_price,
       pv.other,
+      COALESCE(NULLIF(pv.image_url, ''), p.image_url) AS image_url,
       COALESCE(SUM(sb.on_hand_qty), 0)::INTEGER AS on_hand_qty,
       COALESCE(
         json_agg(
@@ -781,7 +782,7 @@ export const findAllVariantsForExport = async (categoryFilter = null) => {
     LEFT JOIN tb_attribute_value av ON vav.value_id = av.value_id
     LEFT JOIN tb_attribute a ON av.attribute_id = a.attribute_id
     WHERE p.is_active = true AND pv.is_active = true ${filterClause}
-    GROUP BY p.product_id, p.product_name, p.category_id, c.category_name, p.brand_id, b.brand_name, pv.variant_id, pv.sku, pv.unit_price, pv.other
+    GROUP BY p.product_id, p.product_name, p.category_id, c.category_name, p.brand_id, b.brand_name, pv.variant_id, pv.sku, pv.unit_price, pv.other, pv.image_url, p.image_url
     ORDER BY LOWER(p.product_name) ASC, pv.variant_id ASC;
   `;
   const { rows } = await query(text, params);

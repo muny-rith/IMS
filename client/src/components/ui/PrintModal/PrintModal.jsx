@@ -7,6 +7,7 @@ import {
   DescriptionOutlined as CsvIcon,
   TableChartOutlined as ExcelIcon,
   PictureAsPdfOutlined as PdfIcon,
+  PrintOutlined as PrintIcon,
 } from '@mui/icons-material';
 import { CircularProgress } from '@mui/material';
 import jsPDF from 'jspdf';
@@ -105,6 +106,115 @@ const ScaledPreviewPage = ({ children, scale, baseWidth = 840 }) => {
   );
 };
 
+const BASE_PRINT_DOCUMENT_CSS = `
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 210mm;
+    background: #ffffff;
+    font-family: 'Inter', 'Battambang', 'Khmer OS Battambang', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .print-preview-page {
+    width: 210mm;
+    height: 297mm;
+    min-height: 297mm;
+    background: #ffffff;
+    padding: 8mm 9mm;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    page-break-after: always;
+    break-after: page;
+  }
+  .print-preview-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .print-preview-page > * {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .print-report-table {
+    width: 100%;
+    font-size: 9.5pt;
+    border-collapse: collapse;
+    table-layout: fixed;
+    margin-top: 2mm;
+  }
+  .print-report-table th {
+    padding: 2mm 2.5mm;
+    text-align: left;
+    font-weight: 700;
+    background-color: #0f172a;
+    color: #ffffff;
+    font-size: 9pt;
+    border-right: 1px solid rgba(255, 255, 255, 0.12);
+    vertical-align: middle;
+  }
+  .print-report-table th:last-child {
+    border-right: none;
+  }
+  .print-report-table td {
+    padding: 1.6mm 2.5mm;
+    color: #334155;
+    border-bottom: 1px solid #e2e8f0;
+    border-right: 1px solid #f1f5f9;
+    text-align: left;
+    font-size: 9pt;
+    line-height: 1.35;
+    vertical-align: middle;
+    word-break: break-word;
+    font-variant-numeric: tabular-nums;
+  }
+  .print-report-table td:last-child {
+    border-right: none;
+  }
+  .print-report-table tbody tr:nth-child(even) {
+    background-color: #f8fafc;
+  }
+  .print-report-table tfoot tr {
+    background-color: #f1f5f9;
+    border-top: 2px solid #0f172a;
+  }
+  .print-report-table tfoot td {
+    color: #0f172a;
+    font-weight: 700;
+    border-bottom: none;
+    padding: 2mm 2.5mm;
+  }
+`;
+
+const waitForImagesToSettle = async (rootEl, timeoutMs = 4000) => {
+  if (!rootEl) return;
+  const imgs = Array.from(rootEl.querySelectorAll('img'));
+  if (imgs.length === 0) return;
+
+  await Promise.race([
+    Promise.all(
+      imgs.map((img) => {
+        if (img.complete) return Promise.resolve();
+        return new Promise((resolve) => {
+          img.addEventListener('load', resolve, { once: true });
+          img.addEventListener('error', resolve, { once: true });
+        });
+      })
+    ),
+    new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
+};
+
 const PrintModal = ({
   isOpen,
   onClose,
@@ -113,17 +223,27 @@ const PrintModal = ({
   optionalColumns = [],
   selectedColumns = [],
   onToggleColumn = null,
+  toolbarContent = null,
+  printStyles = '',
+  enablePrint = true,
+  defaultFormat = 'pdf',
   onExportCsv = null,
   onExportExcel = null,
   pages = null,
   renderPage = null,
   children = null,
 }) => {
-  const [selectedFormat, setSelectedFormat] = useState('pdf');
+  const [selectedFormat, setSelectedFormat] = useState(defaultFormat);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const offscreenContainerRef = useRef(null);
   const previewWrapperRef = useRef(null);
   const [previewScale, setPreviewScale] = useState(1);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedFormat(defaultFormat);
+    }
+  }, [isOpen, defaultFormat]);
 
   // Auto-calculate scale on window resize or container resize
   useEffect(() => {
@@ -181,17 +301,95 @@ const PrintModal = ({
       ...(onExportExcel
         ? [{ value: 'excel', label: 'Excel', icon: ExcelIcon, desc: 'Formatted .xlsx workbook with clickable links' }]
         : []),
-      { value: 'pdf', label: 'PDF', icon: PdfIcon, desc: 'Printable executive report with styled layout' },
+      { value: 'pdf', label: 'PDF', icon: PdfIcon, desc: 'Printable A4 PDF file (print at 100% Actual Size)' },
+      ...(enablePrint
+        ? [{ value: 'print', label: 'Print', icon: PrintIcon, desc: 'Direct A4 printer output with crisp vector text' }]
+        : []),
     ],
-    [onExportCsv, onExportExcel]
+    [onExportCsv, onExportExcel, enablePrint]
   );
 
   // Make sure selectedFormat is valid
   useEffect(() => {
     if (!formatOptions.some((opt) => opt.value === selectedFormat)) {
-      setSelectedFormat('pdf');
+      setSelectedFormat(formatOptions[0]?.value || 'pdf');
     }
   }, [selectedFormat, formatOptions]);
+
+  // Direct A4 browser print via an isolated iframe so app-level A5 @media print rules never interfere
+  const handleBrowserPrint = async () => {
+    if (!offscreenContainerRef.current || isGeneratingPdf) return;
+
+    const pageElements = offscreenContainerRef.current.querySelectorAll('.print-preview-page');
+    if (pageElements.length === 0) {
+      console.warn('[PrintModal] No .print-preview-page elements found to print.');
+      return;
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+    document.body.appendChild(iframe);
+
+    const cleanup = () => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    };
+
+    try {
+      setIsGeneratingPdf(true);
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc) throw new Error('Unable to open print frame.');
+
+      const pagesMarkup = Array.from(pageElements)
+        .map((el) => el.outerHTML)
+        .join('');
+
+      const safeTitle = String(title || 'Print').replace(/[<>&"']/g, '');
+      const baseOrigin = window.location?.origin || '';
+      doc.open();
+      doc.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  ${baseOrigin ? `<base href="${baseOrigin}/" />` : ''}
+  <title>${safeTitle}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Battambang:wght@400;700&display=swap" rel="stylesheet">
+  <style>${BASE_PRINT_DOCUMENT_CSS}\n${printStyles || ''}</style>
+</head>
+<body>${pagesMarkup}</body>
+</html>`);
+      doc.close();
+
+      if (doc.fonts?.ready) {
+        await Promise.race([doc.fonts.ready, new Promise((r) => setTimeout(r, 2500))]);
+      }
+      await waitForImagesToSettle(doc.body, 4000);
+
+      const win = iframe.contentWindow;
+      if (!win) throw new Error('Print window unavailable.');
+
+      win.addEventListener('afterprint', cleanup, { once: true });
+      win.focus();
+      win.print();
+      setTimeout(cleanup, 60000);
+    } catch (err) {
+      cleanup();
+      console.error('[PrintModal] Print error:', err);
+      alert('Failed to open print dialog. Please try downloading as PDF instead.');
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
 
   // High-Resolution Multi-page PDF Download
   const handleDownloadPdf = async () => {
@@ -207,6 +405,7 @@ const PrintModal = ({
       }
 
       await document.fonts.ready;
+      await waitForImagesToSettle(offscreenContainerRef.current, 5000);
 
       const pdf = new jsPDF('p', 'mm', 'a4');
       const pageWidth = pdf.internal.pageSize.getWidth();
@@ -260,6 +459,8 @@ const PrintModal = ({
     } else if (selectedFormat === 'pdf') {
       await handleDownloadPdf();
       onClose();
+    } else if (selectedFormat === 'print') {
+      await handleBrowserPrint();
     }
   };
 
@@ -335,6 +536,9 @@ const PrintModal = ({
               </div>
             </div>
           )}
+
+          {/* Optional Custom Toolbar Slot (e.g. Shelf Tag Settings) */}
+          {toolbarContent}
 
           {/* Report Preview Wrapper (Soft grey-blue background) */}
           <div className="print-preview-wrapper" ref={previewWrapperRef}>
@@ -425,7 +629,9 @@ const PrintModal = ({
                   disabled={isGeneratingPdf}
                 >
                   {isGeneratingPdf && <CircularProgress size={14} color="inherit" />}
-                  {isGeneratingPdf ? 'Generating...' : 'Download'}
+                  {isGeneratingPdf
+                    ? (selectedFormat === 'print' ? 'Preparing...' : 'Generating...')
+                    : (selectedFormat === 'print' ? 'Print' : 'Download')}
                 </button>
               </div>
             </div>

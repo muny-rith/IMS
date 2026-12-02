@@ -2,6 +2,7 @@ import React from 'react';
 import { CircularProgress, Tooltip } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import './ProductBulkActionsBar.css';
 
@@ -9,6 +10,7 @@ const ProductBulkActionsBar = ({
   selectedCount = 0,
   onClearSelection,
   onExport,
+  onPrintTags,
   onBulkDelete,
   isAdmin = false,
   submitting = false,
@@ -40,6 +42,20 @@ const ProductBulkActionsBar = ({
 
       {/* 2. Bulk Action Buttons */}
       <div className="product-bulk-bar__actions">
+        {onPrintTags && (
+          <Tooltip title={`Print 3.1 cm shelf price tags for ${selectedCount} selected products`}>
+            <button
+              type="button"
+              className="product-bulk-bar__btn product-bulk-bar__btn--tags"
+              onClick={onPrintTags}
+              disabled={submitting}
+            >
+              <LocalOfferOutlinedIcon sx={{ fontSize: 18 }} />
+              <span>Price Tags</span>
+            </button>
+          </Tooltip>
+        )}
+
         <Tooltip title={`Export ${selectedCount} selected products to Excel`}>
           <button
             type="button"

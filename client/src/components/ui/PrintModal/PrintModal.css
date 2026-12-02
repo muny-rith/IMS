@@ -151,7 +151,7 @@
   align-items: center;
   gap: 28px;
   overflow-y: auto;
-  min-height: 400px;
+  min-height: 240px;
   margin-bottom: 24px;
   box-sizing: border-box;
 }
