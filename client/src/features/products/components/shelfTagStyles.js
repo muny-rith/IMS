@@ -185,18 +185,18 @@ export const SHELF_TAG_CSS = `
   .shelf-tag-info {
     flex: 1;
     min-width: 0;
-    padding: 8px 4px 8px 0;
+    padding: 6px 4px 6px 0;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 4px;
+    gap: 2px;
   }
 
   .shelf-tag-name {
     font-size: 16px;
     font-weight: 800;
     color: #0f172a;
-    line-height: 1.25;
+    line-height: 1.5;
     letter-spacing: -0.01em;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -207,14 +207,14 @@ export const SHELF_TAG_CSS = `
 
   .shelf-tag-card--compact .shelf-tag-name {
     font-size: 13px;
-    line-height: 1.22;
+    line-height: 1.46;
   }
 
   .shelf-tag-meta {
     font-size: 10.5px;
     font-weight: 500;
     color: #64748b;
-    line-height: 1.28;
+    line-height: 1.42;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -389,23 +389,23 @@ export const SHELF_TAG_CSS = `
     }
 
     .shelf-tag-info {
-      padding: 2mm 1mm 2mm 0;
-      gap: 1mm;
+      padding: 1.5mm 1mm 1.5mm 0;
+      gap: 0.5mm;
     }
 
     .shelf-tag-name {
       font-size: 11.5pt;
-      line-height: 1.25;
+      line-height: 1.5;
     }
 
     .shelf-tag-card--compact .shelf-tag-name {
       font-size: 9.2pt;
-      line-height: 1.22;
+      line-height: 1.46;
     }
 
     .shelf-tag-meta {
       font-size: 7.6pt;
-      line-height: 1.25;
+      line-height: 1.42;
     }
 
     .shelf-tag-card--compact .shelf-tag-meta {

@@ -326,6 +326,24 @@
   flex-shrink: 0;
 }
 
+.ui-select-option--create {
+  color: #1d4ed8;
+  font-weight: 600;
+  border-top: 1px dashed #e2e8f0;
+  margin-top: 2px;
+}
+
+.ui-select-option--create:hover,
+.ui-select-option--create.ui-select-option--highlighted {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+}
+
+.ui-select-create-icon {
+  color: #2563eb;
+  flex-shrink: 0;
+}
+
 .ui-select-empty {
   padding: 16px 12px;
   text-align: center;

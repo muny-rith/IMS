@@ -90,7 +90,7 @@ export const useProducts = () => {
       await loadProducts(true);
       return { success: true };
     } catch (err) {
-      const message = err.message || 'Failed to add product.';
+      const message = err.response?.data?.message || err.message || 'Failed to add product.';
       setError(message);
       return { success: false, message };
     } finally {
@@ -107,7 +107,7 @@ export const useProducts = () => {
       await loadProducts(true);
       return { success: true };
     } catch (err) {
-      const message = err.message || 'Failed to update product.';
+      const message = err.response?.data?.message || err.message || 'Failed to update product.';
       setError(message);
       return { success: false, message };
     } finally {

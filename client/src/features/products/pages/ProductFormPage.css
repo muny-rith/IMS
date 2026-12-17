@@ -372,6 +372,13 @@
   gap: 8px;
 }
 
+.product-matrix-attrs-box__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .product-matrix-attrs-box__label {
   font-size: 12px;
   font-weight: 700;
@@ -379,6 +386,102 @@
   text-transform: uppercase;
   letter-spacing: 0.5px;
   display: block;
+}
+
+.product-matrix-attrs-box__new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1d4ed8;
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.product-matrix-attrs-box__new-btn:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.product-matrix-attrs-creator {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+}
+
+.product-matrix-attrs-creator__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.product-matrix-attrs-creator__row .form-group {
+  flex: 1;
+  margin: 0;
+}
+
+.product-matrix-attrs-creator__error {
+  font-size: 12px;
+  font-weight: 500;
+  color: #dc2626;
+}
+
+.product-form-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.product-form-error-banner__text {
+  flex: 1;
+}
+
+.product-form-error-banner__close {
+  border: none;
+  background: transparent;
+  color: #991b1b;
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.product-form-error-banner__close:hover {
+  background: #fee2e2;
+}
+
+.product-workbench-duplicate-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.product-workbench-duplicate-alert__content {
+  flex: 1;
 }
 
 /* Matrix Inputs */
@@ -558,6 +661,16 @@
   box-shadow: 0 2px 8px rgba(235, 0, 41, 0.08);
 }
 
+.product-workbench-item--duplicate {
+  background: #fff5f5;
+  border-color: #fca5a5;
+}
+
+.product-workbench-item--duplicate.product-workbench-item--active {
+  border-color: #dc2626 !important;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.14);
+}
+
 .product-workbench-item__num {
   font-size: 11px;
   font-weight: 700;
@@ -632,6 +745,17 @@
   font-size: 12px;
   font-weight: 700;
   color: #0f172a;
+}
+
+.product-workbench-item__dup-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b91c1c;
+  background: #fee2e2;
+  padding: 1px 6px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
 }
 
 /* Inspector Canvas */
@@ -796,6 +920,14 @@
   width: 100%;
   min-width: 0;
   margin: 0;
+}
+
+.workbench-field-hint {
+  display: block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #64748b;
+  line-height: 1.35;
 }
 
 .product-workbench-inspector__footer {

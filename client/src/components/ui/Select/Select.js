@@ -9,6 +9,7 @@ import React, {
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import CloseIcon from '@mui/icons-material/Close';
 import CheckIcon from '@mui/icons-material/Check';
+import AddIcon from '@mui/icons-material/Add';
 import Skeleton from '../Skeleton/Skeleton';
 import '../Form.css';
 import './Select.css';
@@ -71,6 +72,9 @@ const Select = forwardRef(
       loading = false,
       autoFlip = false,
       maxVisibleItems,
+      isCreatable = false,
+      onCreateOption,
+      createOptionLabel,
       ...props
     },
     ref
@@ -152,11 +156,13 @@ const Select = forwardRef(
     // Find currently selected option
     const selectedOption = useMemo(() => {
       if (value === undefined || value === null || value === '') return null;
-      return (
-        normalizedOptions.find((opt) => String(opt.value) === String(value)) ||
-        null
-      );
-    }, [normalizedOptions, value]);
+      const found = normalizedOptions.find((opt) => String(opt.value) === String(value));
+      if (found) return found;
+      if (isCreatable) {
+        return { value: String(value), label: String(value), original: value };
+      }
+      return null;
+    }, [normalizedOptions, value, isCreatable]);
 
     // Filtered options based on search query
     const filteredOptions = useMemo(() => {
@@ -169,11 +175,21 @@ const Select = forwardRef(
       );
     }, [normalizedOptions, searchQuery]);
 
+    const trimmedQuery = searchQuery.trim();
+    const showCreateOption = useMemo(() => {
+      if (!isCreatable || !trimmedQuery) return false;
+      const lower = trimmedQuery.toLowerCase();
+      return !normalizedOptions.some(
+        (opt) => opt.label.toLowerCase() === lower || opt.value.toLowerCase() === lower
+      );
+    }, [isCreatable, trimmedQuery, normalizedOptions]);
+
     // Dynamic list height with Smart Scroll Affordance (The 4.5 / 5.5 Item Rule)
     const listStyle = useMemo(() => {
       const hasNoneOption =
         (placeholder === 'None' || isClearable) && !required && !searchQuery;
-      const totalCount = filteredOptions.length + (hasNoneOption ? 1 : 0);
+      const totalCount =
+        filteredOptions.length + (hasNoneOption ? 1 : 0) + (showCreateOption ? 1 : 0);
 
       // Default to 5.5 items if maxVisibleItems is omitted
       let targetCount =
@@ -193,6 +209,7 @@ const Select = forwardRef(
     }, [
       maxVisibleItems,
       filteredOptions.length,
+      showCreateOption,
       placeholder,
       isClearable,
       required,
@@ -324,6 +341,17 @@ const Select = forwardRef(
       [handleSelect]
     );
 
+    const handleCreate = useCallback(async () => {
+      if (!trimmedQuery) return;
+      if (onCreateOption) {
+        const result = await onCreateOption(trimmedQuery);
+        if (result === false) return;
+        handleSelect(result !== undefined && result !== null ? String(result) : trimmedQuery);
+        return;
+      }
+      handleSelect(trimmedQuery);
+    }, [trimmedQuery, onCreateOption, handleSelect]);
+
     // Trigger click handler with exact flow matching MultiSelect:
     // On Phone (Mobile):
     // 1st click: Shows menu (mobileStep 1, options scrollable, no keyboard)
@@ -418,23 +446,33 @@ const Select = forwardRef(
         return;
       }
 
+      const totalSelectable = filteredOptions.length + (showCreateOption ? 1 : 0);
+
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault();
-          setHighlightedIndex((prev) =>
-            prev < filteredOptions.length - 1 ? prev + 1 : 0
-          );
+          if (totalSelectable > 0) {
+            setHighlightedIndex((prev) =>
+              prev < totalSelectable - 1 ? prev + 1 : 0
+            );
+          }
           break;
         case 'ArrowUp':
           e.preventDefault();
-          setHighlightedIndex((prev) =>
-            prev > 0 ? prev - 1 : filteredOptions.length - 1
-          );
+          if (totalSelectable > 0) {
+            setHighlightedIndex((prev) =>
+              prev > 0 ? prev - 1 : totalSelectable - 1
+            );
+          }
           break;
         case 'Enter':
           e.preventDefault();
-          if (!isMobile && filteredOptions[highlightedIndex]) {
-            handleSelect(filteredOptions[highlightedIndex].value);
+          if (!isMobile) {
+            if (showCreateOption && (highlightedIndex === filteredOptions.length || filteredOptions.length === 0)) {
+              handleCreate();
+            } else if (filteredOptions[highlightedIndex]) {
+              handleSelect(filteredOptions[highlightedIndex].value);
+            }
           }
           break;
         case 'Escape':
@@ -683,37 +721,61 @@ const Select = forwardRef(
                   </div>
                 )}
 
-              {filteredOptions.length === 0 ? (
+              {filteredOptions.length === 0 && !showCreateOption ? (
                 <div className="ui-select-empty">No options found</div>
               ) : (
-                filteredOptions.map((opt, index) => {
-                  const isSelected = String(opt.value) === String(value);
-                  const isHighlighted = index === highlightedIndex;
+                <>
+                  {filteredOptions.map((opt, index) => {
+                    const isSelected = String(opt.value) === String(value);
+                    const isHighlighted = index === highlightedIndex;
 
-                  return (
+                    return (
+                      <div
+                        key={opt.value || index}
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`ui-select-option ${
+                          isSelected ? 'ui-select-option--selected' : ''
+                        } ${
+                          isHighlighted ? 'ui-select-option--highlighted' : ''
+                        }`}
+                        onClick={() => handleSelect(opt.value)}
+                        onMouseEnter={() => setHighlightedIndex(index)}
+                        onMouseLeave={() => setHighlightedIndex(-1)}
+                      >
+                        <span className="ui-select-option-label">{opt.label}</span>
+                        {isSelected && (
+                          <CheckIcon
+                            sx={{ fontSize: 16 }}
+                            className="ui-select-check"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {showCreateOption && (
                     <div
-                      key={opt.value || index}
                       role="option"
-                      aria-selected={isSelected}
-                      className={`ui-select-option ${
-                        isSelected ? 'ui-select-option--selected' : ''
-                      } ${
-                        isHighlighted ? 'ui-select-option--highlighted' : ''
+                      aria-selected={false}
+                      className={`ui-select-option ui-select-option--create ${
+                        highlightedIndex === filteredOptions.length ? 'ui-select-option--highlighted' : ''
                       }`}
-                      onClick={() => handleSelect(opt.value)}
-                      onMouseEnter={() => setHighlightedIndex(index)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCreate();
+                      }}
+                      onMouseEnter={() => setHighlightedIndex(filteredOptions.length)}
                       onMouseLeave={() => setHighlightedIndex(-1)}
                     >
-                      <span className="ui-select-option-label">{opt.label}</span>
-                      {isSelected && (
-                        <CheckIcon
-                          sx={{ fontSize: 16 }}
-                          className="ui-select-check"
-                        />
-                      )}
+                      <AddIcon sx={{ fontSize: 16 }} className="ui-select-create-icon" />
+                      <span className="ui-select-option-label">
+                        {createOptionLabel ? createOptionLabel(trimmedQuery) : `Add "${trimmedQuery}"`}
+                      </span>
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           </div>

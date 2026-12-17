@@ -74,37 +74,53 @@ export const createProduct = async (req, res, next) => {
 
     variants = Array.isArray(variants) ? variants : [];
 
+    // Validate duplicate variant signatures BEFORE uploading any files to Supabase.
+    productModel.assertNoDuplicateRequestVariants(variants);
+
     // upload.any() puts every uploaded file into req.files as a flat array —
     // pick out the main product image by its field name...
     const files = req.files || [];
     const mainImageFile = files.find((f) => f.fieldname === 'imageFile');
+    const uploadedImageUrls = [];
 
-    let finalImageUrl = imageUrl || null;
-    if (mainImageFile) {
-      finalImageUrl = await uploadFileToSupabase(mainImageFile.buffer, mainImageFile.originalname, mainImageFile.mimetype);
-    }
-
-    // ...and match each variant's own image by index (variantImage_0, variantImage_1, ...).
-    // A variant with no matching file simply has no image_url, and the UI falls
-    // back to showing the product-level image instead.
-    for (let i = 0; i < variants.length; i++) {
-      const variantFile = files.find((f) => f.fieldname === `variantImage_${i}`);
-      if (variantFile) {
-        variants[i].image_url = await uploadFileToSupabase(variantFile.buffer, variantFile.originalname, variantFile.mimetype);
+    let product;
+    try {
+      let finalImageUrl = imageUrl || null;
+      if (mainImageFile) {
+        finalImageUrl = await uploadFileToSupabase(mainImageFile.buffer, mainImageFile.originalname, mainImageFile.mimetype);
+        uploadedImageUrls.push(finalImageUrl);
       }
-    }
 
-    const product = await productModel.createProductWithBalance({
-      product_name: name.trim(),
-      category_id: Number(categoryId),
-      brand_id: brandId ? Number(brandId) : null,
-      department: department?.trim() || null,
-      image_url: finalImageUrl,
-      variants,
-      product_attributes: Array.isArray(productAttributes) ? productAttributes : []
-    });
+      // ...and match each variant's own image by index (variantImage_0, variantImage_1, ...).
+      // A variant with no matching file simply has no image_url, and the UI falls
+      // back to showing the product-level image instead.
+      for (let i = 0; i < variants.length; i++) {
+        const variantFile = files.find((f) => f.fieldname === `variantImage_${i}`);
+        if (variantFile) {
+          const uploadedUrl = await uploadFileToSupabase(variantFile.buffer, variantFile.originalname, variantFile.mimetype);
+          variants[i].image_url = uploadedUrl;
+          uploadedImageUrls.push(uploadedUrl);
+        }
+      }
+
+      product = await productModel.createProductWithBalance({
+        product_name: name.trim(),
+        category_id: Number(categoryId),
+        brand_id: brandId ? Number(brandId) : null,
+        department: department?.trim() || null,
+        image_url: finalImageUrl,
+        variants,
+        product_attributes: Array.isArray(productAttributes) ? productAttributes : []
+      });
+    } catch (innerErr) {
+      if (uploadedImageUrls.length > 0) {
+        await Promise.allSettled(uploadedImageUrls.map((url) => deleteFileFromSupabase(url)));
+      }
+      throw innerErr;
+    }
 
     serverCache.invalidate('products');
+    serverCache.invalidate('attributes');
     serverCache.invalidate('dashboard');
 
     res.status(201).json({
@@ -151,42 +167,59 @@ export const updateProduct = async (req, res, next) => {
       return next(new ApiError(404, 'Product not found.'));
     }
 
-    if (mainImageFile) {
-      finalImageUrl = await uploadFileToSupabase(mainImageFile.buffer, mainImageFile.originalname, mainImageFile.mimetype);
+    // Validate variant IDs & duplicate signatures BEFORE uploading new images.
+    if (variants) {
+      productModel.assertNoDuplicateUpdateVariants(existing, variants, deletedVariantIds);
     }
 
+    const newlyUploadedUrls = [];
     const oldVariantImagesToDelete = [];
-    if (variants) {
-      for (let i = 0; i < variants.length; i++) {
-        const variantFile = files.find((f) => f.fieldname === `variantImage_${i}`);
-        if (!variantFile) continue;
+    let updated;
+    try {
+      if (mainImageFile) {
+        finalImageUrl = await uploadFileToSupabase(mainImageFile.buffer, mainImageFile.originalname, mainImageFile.mimetype);
+        newlyUploadedUrls.push(finalImageUrl);
+      }
 
-        variants[i].image_url = await uploadFileToSupabase(
-          variantFile.buffer,
-          variantFile.originalname,
-          variantFile.mimetype
-        );
+      if (variants) {
+        for (let i = 0; i < variants.length; i++) {
+          const variantFile = files.find((f) => f.fieldname === `variantImage_${i}`);
+          if (!variantFile) continue;
 
-        const variantId = Number(variants[i].variant_id || variants[i].variantId);
-        const previousVariant = existing.variants?.find((variant) => Number(variant.variant_id) === variantId);
-        if (previousVariant?.image_url) {
-          oldVariantImagesToDelete.push(previousVariant.image_url);
+          const uploadedVariantUrl = await uploadFileToSupabase(
+            variantFile.buffer,
+            variantFile.originalname,
+            variantFile.mimetype
+          );
+          variants[i].image_url = uploadedVariantUrl;
+          newlyUploadedUrls.push(uploadedVariantUrl);
+
+          const variantId = Number(variants[i].variant_id || variants[i].variantId);
+          const previousVariant = existing.variants?.find((variant) => Number(variant.variant_id) === variantId);
+          if (previousVariant?.image_url) {
+            oldVariantImagesToDelete.push(previousVariant.image_url);
+          }
         }
       }
-    }
 
-    const updated = await productModel.update(productId, {
-      product_name: name ? name.trim() : existing.product_name,
-      category_id: categoryId ? Number(categoryId) : existing.category_id,
-      brand_id: brandId !== undefined ? (brandId ? Number(brandId) : null) : existing.brand_id,
-      department: department !== undefined ? (department?.trim() || null) : existing.department,
-      unit_price: price !== undefined ? Number(price) : existing.unit_price,
-      image_url: finalImageUrl !== undefined ? finalImageUrl : existing.image_url,
-      is_active: isActive !== undefined ? (isActive === 'true' || isActive === true) : existing.is_active,
-      variants,
-      deleted_variant_ids: deletedVariantIds,
-      product_attributes: productAttributes
-    });
+      updated = await productModel.update(productId, {
+        product_name: name ? name.trim() : existing.product_name,
+        category_id: categoryId ? Number(categoryId) : existing.category_id,
+        brand_id: brandId !== undefined ? (brandId ? Number(brandId) : null) : existing.brand_id,
+        department: department !== undefined ? (department?.trim() || null) : existing.department,
+        unit_price: price !== undefined ? Number(price) : existing.unit_price,
+        image_url: finalImageUrl !== undefined ? finalImageUrl : existing.image_url,
+        is_active: isActive !== undefined ? (isActive === 'true' || isActive === true) : existing.is_active,
+        variants,
+        deleted_variant_ids: deletedVariantIds,
+        product_attributes: productAttributes
+      });
+    } catch (innerErr) {
+      if (newlyUploadedUrls.length > 0) {
+        await Promise.allSettled(newlyUploadedUrls.map((url) => deleteFileFromSupabase(url)));
+      }
+      throw innerErr;
+    }
 
     if (mainImageFile && existing.image_url) {
       await deleteFileFromSupabase(existing.image_url);
@@ -196,6 +229,7 @@ export const updateProduct = async (req, res, next) => {
     }
 
     serverCache.invalidate('products');
+    serverCache.invalidate('attributes');
     serverCache.invalidate('dashboard');
 
     res.status(200).json({

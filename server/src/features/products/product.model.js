@@ -22,6 +22,28 @@ const buildVariantSignature = (valueIds) =>
     .sort((a, b) => a - b)
     .join(',');
 
+const buildRequestAttributeSignature = (attributes = {}) => {
+  if (!attributes || typeof attributes !== 'object') return '';
+
+  const parts = [];
+  const entries = Object.entries(attributes)
+    .map(([attrId, rawValues]) => [Number(attrId), rawValues])
+    .filter(([attrId]) => Number.isInteger(attrId) && attrId > 0)
+    .sort(([a], [b]) => a - b);
+
+  for (const [attributeId, rawValues] of entries) {
+    const normalizedVals = [...new Set(
+      normalizeAttributeValues(rawValues).map((item) => item.toLowerCase())
+    )].sort();
+
+    if (normalizedVals.length > 0) {
+      parts.push(`${attributeId}:${normalizedVals.join(',')}`);
+    }
+  }
+
+  return parts.join('|');
+};
+
 const resolveVariantValueIds = async (client, attributes = {}) => {
   const resolvedValueIds = [];
 
@@ -35,7 +57,7 @@ const resolveVariantValueIds = async (client, attributes = {}) => {
 
     for (const attrVal of normalizeAttributeValues(attrValues)) {
       const valRes = await client.query(
-        'SELECT value_id FROM tb_attribute_value WHERE attribute_id = $1 AND value = $2',
+        'SELECT value_id FROM tb_attribute_value WHERE attribute_id = $1 AND LOWER(TRIM(value)) = LOWER($2) ORDER BY value_id ASC LIMIT 1',
         [attributeId, attrVal]
       );
 
@@ -93,6 +115,71 @@ const assertNoDuplicateVariantSignatures = (signatureRows) => {
     }
     seen.set(row.signature, row);
   }
+};
+
+export const assertNoDuplicateRequestVariants = (variants = []) => {
+  if (!Array.isArray(variants) || variants.length <= 1) return;
+
+  const signatureRows = variants.map((variant, index) => ({
+    key: `create-${index}`,
+    label: String(variant?.sku || '').trim() || `Variant #${index + 1}`,
+    signature: buildRequestAttributeSignature(variant?.attributes),
+  }));
+
+  assertNoDuplicateVariantSignatures(signatureRows);
+};
+
+export const assertNoDuplicateUpdateVariants = (existingProduct, variants = [], deletedVariantIds = []) => {
+  if (!Array.isArray(variants)) return;
+
+  const productId = Number(existingProduct?.product_id);
+  const deletedIds = new Set(normalizeIdList(deletedVariantIds));
+  const existingMap = new Map(
+    (existingProduct?.variants || []).map((variant) => [Number(variant.variant_id), variant])
+  );
+
+  for (const deletedId of deletedIds) {
+    if (!existingMap.has(deletedId)) {
+      throw new ApiError(400, `Variant ${deletedId} does not belong to product ${productId}.`);
+    }
+  }
+
+  const incomingByVariantId = new Map();
+  for (const variant of variants) {
+    const variantId = Number(variant?.variant_id || variant?.variantId);
+    if (!variantId) continue;
+
+    if (!existingMap.has(variantId)) {
+      throw new ApiError(400, `Variant ${variantId} does not belong to product ${productId}.`);
+    }
+    if (deletedIds.has(variantId)) {
+      throw new ApiError(400, `Variant ${variantId} cannot be both updated and deleted.`);
+    }
+    incomingByVariantId.set(variantId, variant);
+  }
+
+  const signatureRows = [];
+  for (const [variantId, currentVariant] of existingMap.entries()) {
+    if (deletedIds.has(variantId)) continue;
+    const incoming = incomingByVariantId.get(variantId);
+    signatureRows.push({
+      key: `existing-${variantId}`,
+      label: String(incoming?.sku ?? currentVariant.sku ?? '').trim() || `Variant ${variantId}`,
+      signature: buildRequestAttributeSignature(incoming ? incoming.attributes : currentVariant.attributes),
+    });
+  }
+
+  variants.forEach((variant, index) => {
+    const variantId = Number(variant?.variant_id || variant?.variantId);
+    if (variantId) return;
+    signatureRows.push({
+      key: `new-${index}`,
+      label: String(variant?.sku || '').trim() || `New variant #${index + 1}`,
+      signature: buildRequestAttributeSignature(variant?.attributes),
+    });
+  });
+
+  assertNoDuplicateVariantSignatures(signatureRows);
 };
 
 const getVariantHistoryCounts = async (client, variantId) => {
@@ -307,30 +394,27 @@ export const createProductWithBalance = async ({ product_name, category_id, bran
     // 2. Insert variants
     const insertedVariants = [];
     let totalOnHand = 0;
-    // Duplicate-variant guard: tracks each variant's attribute-value signature
-    // within THIS request, so two variants with the identical combo (e.g. Flavor:
-    // Apple+Peach entered twice) can't both be created for the same product.
-    const seenSignatures = new Set();
+    // Duplicate-variant guard: resolve attribute values first so we can build
+    // order-independent signatures and reject duplicates before inserting variants.
+    const preparedVariants = [];
+    const signatureRows = [];
 
     for (let i = 0; i < variants.length; i++) {
       const v = variants[i];
-      const variantSku = v.sku || `${product.product_id}-${i + 1}`;
-
-      // Resolve attribute values FIRST (lookup-or-insert) so we can build the
-      // signature and check for duplicates before touching tb_product_variant.
       const resolvedValueIds = await resolveVariantValueIds(client, v.attributes);
+      preparedVariants.push({ variantInput: v, resolvedValueIds });
+      signatureRows.push({
+        key: `create-${i}`,
+        label: String(v.sku || '').trim() || `Variant #${i + 1}`,
+        signature: buildVariantSignature(resolvedValueIds),
+      });
+    }
 
-      // Order-independent signature: sorted value_ids joined into one string.
-      // Two variants with the same values in a different pick order (e.g.
-      // Peach+Apple vs Apple+Peach) must be treated as the same duplicate.
-      const signature = [...resolvedValueIds].sort((a, b) => a - b).join(',');
-      if (seenSignatures.has(signature)) {
-        throw new ApiError(
-          400,
-          'Duplicate variant: two variants in this request share the exact same attribute values.'
-        );
-      }
-      seenSignatures.add(signature);
+    assertNoDuplicateVariantSignatures(signatureRows);
+
+    for (let i = 0; i < preparedVariants.length; i++) {
+      const { variantInput: v, resolvedValueIds } = preparedVariants[i];
+      const variantSku = v.sku || `${product.product_id}-${i + 1}`;
 
       const varText = `
         INSERT INTO tb_product_variant (product_id, sku, unit_price, image_url, other, is_active)

@@ -5,6 +5,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 
 import Button from '../../../components/ui/Button/Button';
 import Input from '../../../components/ui/Input/Input';
@@ -23,6 +24,8 @@ const ProductVariantsStudio = ({
   onVariantImageRemove,
   activeAttributes = [],
   attributeValuesMap = {},
+  onCreateAttributeValue,
+  duplicateVariantState = { hasDuplicates: false, duplicateIds: new Set(), duplicateGroups: [] },
 }) => {
   const [internalSelectedId, setInternalSelectedId] = useState(null);
 
@@ -81,6 +84,23 @@ const ProductVariantsStudio = ({
         </div>
       ) : (
         <div className="product-workbench-container">
+          {duplicateVariantState.hasDuplicates && (
+            <div className="product-workbench-duplicate-alert" role="alert">
+              <WarningAmberOutlinedIcon sx={{ fontSize: 19, flexShrink: 0, marginTop: '1px' }} />
+              <div className="product-workbench-duplicate-alert__content">
+                <strong>Duplicate variant attributes detected:</strong>{' '}
+                {duplicateVariantState.duplicateGroups
+                  .map((group) => {
+                    const labels = group.items.map((item) => item.label).join(', ');
+                    return `${labels} share ${group.summary || 'empty attributes'}`;
+                  })
+                  .join('; ')}
+                . Add or change a differentiating attribute (such as <strong>Scent</strong> or{' '}
+                <strong>Flavor</strong>) on each variant before saving.
+              </div>
+            </div>
+          )}
+
           <div className="product-workbench-layout">
             {/* Left Sidebar: Variant List */}
             <div className="product-workbench-sidebar">
@@ -102,21 +122,26 @@ const ProductVariantsStudio = ({
               <div className="product-workbench-list">
                 {variants.map((v, idx) => {
                   const isSelected = v.id === activeSelectedId;
+                  const isDuplicate = duplicateVariantState.duplicateIds?.has(v.id);
                   const attrSummary = activeAttributes
                     .map((attr) => {
-                      const val = v.attributes[attr.attribute_id];
+                      const val = v.attributes?.[attr.attribute_id];
                       const valText = Array.isArray(val) ? val.join(', ') : val || '';
                       return valText ? `${attr.attribute_name}: ${valText}` : null;
                     })
                     .filter(Boolean)
                     .join(' • ');
+                  const sidebarSummary =
+                    [attrSummary, v.other ? String(v.other).trim() : '']
+                      .filter(Boolean)
+                      .join(' • ') || 'Standard';
 
                   return (
                     <div
                       key={v.id}
                       className={`product-workbench-item ${
                         isSelected ? 'product-workbench-item--active' : ''
-                      }`}
+                      } ${isDuplicate ? 'product-workbench-item--duplicate' : ''}`}
                       onClick={() => handleSelect(v.id)}
                     >
                       <span className="product-workbench-item__num">#{idx + 1}</span>
@@ -135,9 +160,9 @@ const ProductVariantsStudio = ({
                         </span>
                         <span
                           className="product-workbench-item__attrs"
-                          title={attrSummary || v.other || 'No attributes configured'}
+                          title={sidebarSummary}
                         >
-                          {attrSummary || v.other || 'Standard'}
+                          {sidebarSummary}
                         </span>
                       </div>
 
@@ -145,6 +170,9 @@ const ProductVariantsStudio = ({
                         <span className="product-workbench-item__price">
                           {v.unit_price ? `$${Number(v.unit_price).toFixed(2)}` : '$0.00'}
                         </span>
+                        {isDuplicate && (
+                          <span className="product-workbench-item__dup-badge">Duplicate</span>
+                        )}
                       </div>
                     </div>
                   );
@@ -272,7 +300,7 @@ const ProductVariantsStudio = ({
                             >
                               <span className="workbench-attr-label">{attr.attribute_name}</span>
                               <Select
-                                placeholder={`Select ${attr.attribute_name}...`}
+                                placeholder={`Select or type ${attr.attribute_name}...`}
                                 options={(attributeValuesMap[attr.attribute_id] || []).map(
                                   (val) => ({
                                     value: String(val.value ?? val),
@@ -288,6 +316,10 @@ const ProductVariantsStudio = ({
                                   )
                                 }
                                 isClearable
+                                isCreatable={Boolean(onCreateAttributeValue)}
+                                onCreateOption={(newVal) =>
+                                  onCreateAttributeValue?.(attr.attribute_id, newVal)
+                                }
                               />
                             </div>
                           );
@@ -296,19 +328,22 @@ const ProductVariantsStudio = ({
                     </div>
                   )}
 
-                  {/* Bottom Row: Specific Detail / Notes */}
+                  {/* Bottom Row: Variant Note / Extra Spec */}
                   <div className="product-form-field workbench-field--detail">
                     <label className="product-form-label">
-                      <span>Specific Detail</span>
+                      <span>Variant Note (Optional)</span>
                     </label>
                     <Input
                       type="text"
-                      placeholder="Enter variant specific details or notes..."
+                      placeholder="Optional note for shelf tags or sheets (e.g., promo pack, age range)..."
                       value={selectedVariant.other || ''}
                       onChange={(e) =>
                         onVariantChange(selectedVariant.id, 'other', e.target.value)
                       }
                     />
+                    <span className="workbench-field-hint">
+                      Note only — does not separate duplicate variants; use Attributes above for Scent, Flavor, or Size.
+                    </span>
                   </div>
                 </div>
 

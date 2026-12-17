@@ -1,12 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CloseIcon from '@mui/icons-material/Close';
+import ErrorOutlineOutlinedIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import SaveIcon from '@mui/icons-material/Save';
 
 import Button from '../../../components/ui/Button/Button';
-import { fetchAttributes, fetchAttributeValues } from '../../attributes/services/attributeService';
+import {
+  createAttribute,
+  fetchAttributes,
+  fetchAttributeValues,
+} from '../../attributes/services/attributeService';
+import { useAuth } from '../../auth/hooks/useAuth';
 import { useProducts } from '../hooks/useProducts';
 import ProductBasicInfoForm from '../components/ProductBasicInfoForm';
 import ProductAttributesSelector from '../components/ProductAttributesSelector';
@@ -111,8 +117,12 @@ const ProductFormPage = () => {
     fetchProductDetail,
   } = useProducts();
 
+  const { user } = useAuth();
+  const canCreateAttribute = ['admin', 'manager'].includes((user?.role || '').toLowerCase());
+
   const [loadingDetails, setLoadingDetails] = useState(isEdit);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [defaultValues, setDefaultValues] = useState(null);
 
   const [imageFile, setImageFile] = useState(null);
@@ -120,6 +130,7 @@ const ProductFormPage = () => {
 
   const [allAttributes, setAllAttributes] = useState([]);
   const [attributeValuesMap, setAttributeValuesMap] = useState({});
+  const fetchedAttrIdsRef = useRef(new Set());
   const [productAttributes, setProductAttributes] = useState([]);
   const [variants, setVariants] = useState([]);
   const [deletedVariantIds, setDeletedVariantIds] = useState([]);
@@ -239,6 +250,14 @@ const ProductFormPage = () => {
   };
 
   const handleFormSubmit = async (values) => {
+    setSubmitError('');
+    if (duplicateVariantState.hasDuplicates) {
+      setSubmitError(
+        'Each variant must have a unique combination of Attributes. Update the duplicate variants before saving.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     const data = {
       name: values.name.trim(),
@@ -262,7 +281,7 @@ const ProductFormPage = () => {
         navigate('/products', { replace: true });
       }
     } else {
-      alert(result.message || 'Something went wrong.');
+      setSubmitError(result.message || 'Something went wrong.');
     }
   };
 
@@ -284,32 +303,189 @@ const ProductFormPage = () => {
     return combined;
   }, [categoryAttributes, productAttributes]);
 
-  // Fetch attribute values for selected category's attributes
+  const duplicateVariantState = useMemo(() => {
+    const empty = {
+      hasDuplicates: false,
+      duplicateIds: new Set(),
+      duplicateGroups: [],
+    };
+    if (variants.length <= 1) return empty;
+
+    const groups = new Map();
+    variants.forEach((variant, index) => {
+      const attrs = variant.attributes || {};
+      const parts = [];
+      const summaryParts = [];
+
+      const entries = Object.entries(attrs)
+        .map(([attrId, rawVal]) => [Number(attrId), rawVal])
+        .filter(([attrId]) => Number.isInteger(attrId) && attrId > 0)
+        .sort(([a], [b]) => a - b);
+
+      entries.forEach(([attrId, rawVal]) => {
+        const vals = (Array.isArray(rawVal) ? rawVal : [rawVal])
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean);
+        const normalized = [...new Set(vals.map((val) => val.toLowerCase()))].sort();
+        if (normalized.length > 0) {
+          parts.push(`${attrId}:${normalized.join(',')}`);
+          const attrMeta = activeAttributes.find((a) => Number(a.attribute_id) === attrId);
+          const attrLabel = attrMeta?.attribute_name || `Attr ${attrId}`;
+          summaryParts.push(`${attrLabel}: ${vals.join(', ')}`);
+        }
+      });
+
+      const signature = parts.join('|');
+      const existingGroup = groups.get(signature) || {
+        signature,
+        summary: summaryParts.join(' • '),
+        items: [],
+      };
+      existingGroup.items.push({
+        id: variant.id,
+        index,
+        label: String(variant.sku || '').trim() || `Variant #${index + 1}`,
+      });
+      groups.set(signature, existingGroup);
+    });
+
+    const duplicateIds = new Set();
+    const duplicateGroups = [];
+    groups.forEach((group) => {
+      if (group.items.length > 1) {
+        duplicateGroups.push(group);
+        group.items.forEach((item) => duplicateIds.add(item.id));
+      }
+    });
+
+    return {
+      hasDuplicates: duplicateGroups.length > 0,
+      duplicateIds,
+      duplicateGroups,
+    };
+  }, [variants, activeAttributes]);
+
+  // Fetch attribute values for newly activated attributes while preserving inline local values
   useEffect(() => {
+    let active = true;
+    const missingAttrs = activeAttributes.filter(
+      (attr) => !fetchedAttrIdsRef.current.has(attr.attribute_id)
+    );
+    if (missingAttrs.length === 0) return;
+
+    missingAttrs.forEach((attr) => fetchedAttrIdsRef.current.add(attr.attribute_id));
+
     const loadValues = async () => {
-      const newMap = { ...attributeValuesMap };
-      let changed = false;
-      for (const attr of activeAttributes) {
-        if (!newMap[attr.attribute_id]) {
+      const results = await Promise.all(
+        missingAttrs.map(async (attr) => {
           try {
             const vals = await fetchAttributeValues(attr.attribute_id);
-            newMap[attr.attribute_id] = vals || [];
-            changed = true;
-          } catch (e) { }
+            return { attrId: attr.attribute_id, values: vals || [], ok: true };
+          } catch (e) {
+            return { attrId: attr.attribute_id, values: [], ok: false };
+          }
+        })
+      );
+
+      if (!active) return;
+
+      results.forEach((item) => {
+        if (!item.ok) {
+          fetchedAttrIdsRef.current.delete(item.attrId);
         }
-      }
-      if (changed) setAttributeValuesMap(newMap);
+      });
+
+      setAttributeValuesMap((prev) => {
+        const next = { ...prev };
+        results.forEach(({ attrId, values, ok }) => {
+          if (!ok) return;
+          const existing = next[attrId] || [];
+          const existingLower = new Set(
+            values.map((item) => String(item.value ?? item).trim().toLowerCase())
+          );
+          const localExtras = existing.filter(
+            (item) => !existingLower.has(String(item.value ?? item).trim().toLowerCase())
+          );
+          next[attrId] = [...values, ...localExtras];
+        });
+        return next;
+      });
     };
-    if (activeAttributes.length > 0) loadValues();
-  }, [activeAttributes, attributeValuesMap]);
+
+    loadValues();
+    return () => {
+      active = false;
+    };
+  }, [activeAttributes]);
+
+  const handleCreateAttribute = useCallback(async (rawName) => {
+    try {
+      const created = await createAttribute({ attribute_name: rawName });
+      fetchedAttrIdsRef.current.add(created.attribute_id);
+      setAllAttributes((prev) => {
+        if (prev.some((a) => Number(a.attribute_id) === Number(created.attribute_id))) {
+          return prev;
+        }
+        return [...prev, created].sort((a, b) =>
+          (a.attribute_name || '').localeCompare(b.attribute_name || '')
+        );
+      });
+      setAttributeValuesMap((prev) => ({
+        ...prev,
+        [created.attribute_id]: prev[created.attribute_id] || [],
+      }));
+      setProductAttributes((prev) =>
+        prev.some((a) => Number(a.attribute_id) === Number(created.attribute_id))
+          ? prev
+          : [...prev, created]
+      );
+      return { success: true, data: created };
+    } catch (err) {
+      return {
+        success: false,
+        message: err.response?.data?.message || err.message || 'Failed to create attribute.',
+      };
+    }
+  }, []);
+
+  const handleCreateAttributeValue = useCallback(
+    (attributeId, rawValue) => {
+      const trimmed = String(rawValue ?? '').trim();
+      if (!trimmed) return '';
+
+      const existingList = attributeValuesMap[attributeId] || [];
+      const existingMatch = existingList.find(
+        (item) => String(item.value ?? item).trim().toLowerCase() === trimmed.toLowerCase()
+      );
+      if (existingMatch) {
+        return String(existingMatch.value ?? existingMatch);
+      }
+
+      setAttributeValuesMap((prev) => ({
+        ...prev,
+        [attributeId]: [
+          ...(prev[attributeId] || []),
+          {
+            value_id: `local-${attributeId}-${trimmed.toLowerCase()}`,
+            attribute_id: attributeId,
+            value: trimmed,
+          },
+        ],
+      }));
+      return trimmed;
+    },
+    [attributeValuesMap]
+  );
 
   const handleAddVariant = () => {
+    if (submitError) setSubmitError('');
     const newVariant = createEmptyVariant();
     setVariants((prev) => [...prev, newVariant]);
     setSelectedVariantId(newVariant.id);
   };
 
   const handleRemoveVariant = (varId) => {
+    if (submitError) setSubmitError('');
     setVariants((prev) => {
       const target = prev.find((v) => v.id === varId);
       if (target?.imagePreview?.startsWith('blob:')) {
@@ -351,10 +527,12 @@ const ProductFormPage = () => {
   };
 
   const handleVariantChange = (varId, field, value) => {
+    if (submitError) setSubmitError('');
     setVariants((current) => current.map((v) => (v.id === varId ? { ...v, [field]: value } : v)));
   };
 
   const handleVariantAttrChange = (varId, attrId, value) => {
+    if (submitError) setSubmitError('');
     setVariants((current) =>
       current.map((v) => {
         if (v.id === varId) {
@@ -426,7 +604,7 @@ const ProductFormPage = () => {
             variant="primary"
             icon={<SaveIcon sx={{ fontSize: 17 }} />}
             loading={submitting}
-            disabled={variants.length === 0}
+            disabled={variants.length === 0 || duplicateVariantState.hasDuplicates}
             className="product-form-header__btn--save"
             responsiveCollapse
           >
@@ -434,6 +612,21 @@ const ProductFormPage = () => {
           </Button>
         </div>
       </div>
+
+      {submitError && (
+        <div className="product-form-error-banner" role="alert">
+          <ErrorOutlineOutlinedIcon sx={{ fontSize: 19, flexShrink: 0 }} />
+          <span className="product-form-error-banner__text">{submitError}</span>
+          <button
+            type="button"
+            className="product-form-error-banner__close"
+            onClick={() => setSubmitError('')}
+            aria-label="Dismiss error"
+          >
+            <CloseIcon sx={{ fontSize: 16 }} />
+          </button>
+        </div>
+      )}
 
       {/* ── 2. Split Workspace ── */}
       <form id="product-form" onSubmit={handleSubmit(handleFormSubmit)} className="product-form-split">
@@ -471,6 +664,8 @@ const ProductFormPage = () => {
               categoryAttributes={categoryAttributes}
               productAttributes={productAttributes}
               onChange={setProductAttributes}
+              canCreateAttribute={canCreateAttribute}
+              onCreateAttribute={handleCreateAttribute}
             />
 
             {/* Variants Studio: Master-Detail Split Workbench (Modular Component) */}
@@ -486,6 +681,8 @@ const ProductFormPage = () => {
               onVariantImageRemove={handleVariantImageRemove}
               activeAttributes={activeAttributes}
               attributeValuesMap={attributeValuesMap}
+              onCreateAttributeValue={handleCreateAttributeValue}
+              duplicateVariantState={duplicateVariantState}
             />
           </div>
         </div>
@@ -510,7 +707,7 @@ const ProductFormPage = () => {
           variant="primary"
           icon={<SaveIcon sx={{ fontSize: 17 }} />}
           loading={submitting}
-          disabled={variants.length === 0}
+          disabled={variants.length === 0 || duplicateVariantState.hasDuplicates}
           className="product-form-bottom-btn"
         >
           {isCreate ? 'Create Product' : 'Save Changes'}

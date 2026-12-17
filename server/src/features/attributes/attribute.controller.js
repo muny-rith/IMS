@@ -43,11 +43,17 @@ export const getAttributeById = async (req, res, next) => {
 
 export const createAttribute = async (req, res, next) => {
   try {
-    const { attribute_name } = req.body;
-    if (!attribute_name) {
+    const trimmedName = String(req.body.attribute_name ?? '').trim();
+    if (!trimmedName) {
       return next(new ApiError(400, 'Attribute name is required.'));
     }
-    const attribute = await attributeModel.createAttribute({ attribute_name });
+
+    const existing = await attributeModel.findAttributeByName(trimmedName);
+    if (existing) {
+      return next(new ApiError(409, `Attribute "${existing.attribute_name}" already exists.`));
+    }
+
+    const attribute = await attributeModel.createAttribute({ attribute_name: trimmedName });
     serverCache.invalidate('attributes');
     serverCache.invalidate('categories');
 
@@ -62,10 +68,10 @@ export const createAttribute = async (req, res, next) => {
 
 export const updateAttribute = async (req, res, next) => {
   try {
-    const { attribute_name } = req.body;
+    const trimmedName = String(req.body.attribute_name ?? '').trim();
     const attributeId = req.params.id;
 
-    if (!attribute_name) {
+    if (!trimmedName) {
       return next(new ApiError(400, 'Attribute name is required.'));
     }
 
@@ -74,7 +80,12 @@ export const updateAttribute = async (req, res, next) => {
       return next(new ApiError(404, 'Attribute not found.'));
     }
 
-    const updated = await attributeModel.updateAttribute(attributeId, { attribute_name });
+    const duplicate = await attributeModel.findAttributeByName(trimmedName);
+    if (duplicate && Number(duplicate.attribute_id) !== Number(attributeId)) {
+      return next(new ApiError(409, `Attribute "${duplicate.attribute_name}" already exists.`));
+    }
+
+    const updated = await attributeModel.updateAttribute(attributeId, { attribute_name: trimmedName });
     serverCache.invalidate('attributes');
     serverCache.invalidate('categories');
 
@@ -134,6 +145,11 @@ export const createAttributeValue = async (req, res, next) => {
     const attribute = await attributeModel.findAttributeById(attributeId);
     if (!attribute) {
       return next(new ApiError(404, 'Attribute not found.'));
+    }
+
+    const existingVal = await attributeModel.findValueByAttributeAndText(attributeId, value);
+    if (existingVal) {
+      return next(new ApiError(409, `Value "${existingVal.value}" already exists for ${attribute.attribute_name}.`));
     }
 
     const newValue = await attributeModel.addAttributeValue(
@@ -224,6 +240,8 @@ export const addCategoryAttribute = async (req, res, next) => {
     }
 
     await attributeModel.assignAttributeToCategory(categoryId, attribute_id);
+    serverCache.invalidate('categories');
+    serverCache.invalidate('attributes');
     res.status(201).json({
       status: 'success',
       data: null,
@@ -237,6 +255,8 @@ export const removeCategoryAttribute = async (req, res, next) => {
   try {
     const { categoryId, attributeId } = req.params;
     await attributeModel.removeAttributeFromCategory(categoryId, attributeId);
+    serverCache.invalidate('categories');
+    serverCache.invalidate('attributes');
     res.status(200).json({
       status: 'success',
       data: null,
